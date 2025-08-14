@@ -1,0 +1,26 @@
+{
+    "id": "AAE5336C",
+    "path": "~/Emmet/SingleCellFerroptosis/PNAScode/SingleCell/SingleCellDataLoadingandAnalysis.R",
+    "project_path": "SingleCell/SingleCellDataLoadingandAnalysis.R",
+    "type": "r_source",
+    "hash": "2604798789",
+    "contents": "",
+    "dirty": false,
+    "created": 1755196813661.0,
+    "source_on_save": false,
+    "relative_order": 14,
+    "properties": {
+        "source_window_id": "",
+        "Source": "Source",
+        "cursorPosition": "98,0",
+        "scrollLine": "0"
+    },
+    "folds": "1|83|9|0|\n10|27|16|0|\n17|68|36|0|\n37|129|58|0|\n59|86|83|0|\n84|90|89|0|\n90|93|98|0|\n",
+    "lastKnownWriteTime": 1754423170,
+    "encoding": "UTF-8",
+    "collab_server": "",
+    "source_window": "",
+    "last_content_update": 1755196864214,
+    "read_only": false,
+    "read_only_alternatives": []
+}

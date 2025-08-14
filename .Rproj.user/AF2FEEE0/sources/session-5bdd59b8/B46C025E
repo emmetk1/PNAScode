@@ -1,0 +1,26 @@
+{
+    "id": "B46C025E",
+    "path": "~/Emmet/SingleCellFerroptosis/PNAScode/SingleCell/Data Visualization Script.R",
+    "project_path": "SingleCell/Data Visualization Script.R",
+    "type": "r_source",
+    "hash": "0",
+    "contents": "",
+    "dirty": false,
+    "created": 1755196865707.0,
+    "source_on_save": false,
+    "relative_order": 15,
+    "properties": {
+        "source_window_id": "",
+        "Source": "Source",
+        "cursorPosition": "61,0",
+        "scrollLine": "0"
+    },
+    "folds": "2|13|5|0|\n6|13|18|0|\n19|13|34|0|\n35|26|50|0|\n64|13|67|0|\n68|26|75|0|\n76|13|80|0|\n",
+    "lastKnownWriteTime": 1754495846,
+    "encoding": "UTF-8",
+    "collab_server": "",
+    "source_window": "",
+    "last_content_update": 1755197148952,
+    "read_only": false,
+    "read_only_alternatives": []
+}

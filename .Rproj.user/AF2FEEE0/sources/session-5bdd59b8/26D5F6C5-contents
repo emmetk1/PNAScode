@@ -1,0 +1,603 @@
+set_lib_paths <- function(lib_vec) {
+  lib_vec <- normalizePath(lib_vec, mustWork = TRUE)
+  shim_fun <- .libPaths
+  shim_env <- new.env(parent = environment(shim_fun))
+  shim_env$.Library <- character()
+  shim_env$.Library.site <- character()
+  environment(shim_fun) <- shim_env
+  shim_fun(lib_vec)
+}
+set_lib_paths("/home/emmet.karner-umw/R/x86_64-pc-linux-gnu-library/4.3") # where "~/code/library" is your package directory
+
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(AnnotationDbi)
+library(dplyr)
+library(Seurat)
+library(sctransform)
+library(ggplot2)
+library(ggpubr)
+library(DropletUtils)
+library(scRNAseq)
+library(SingleCellExperiment)
+library(Matrix)
+library(SeuratWrappers)
+library(stringr)
+library(DESeq2)
+library(remotes)
+library(tidyr)
+library(ggpubr)
+library(escape)
+library(fgsea)
+library(dittoSeq)
+library(SCINA)
+library(paletteer)
+library(MetBrewer)
+library(GSEAmining)
+library(enrichplot)
+library(tidyverse)
+library(biomaRt)
+
+DMSO10x = Read10X("DMSOmatrix/filtered_feature_bc_matrix/")
+IKE3hr10x = Read10X("3hrMatrix/filtered_feature_bc_matrix/")
+IKE12hr10x = Read10X("12hrMatrix/filtered_feature_bc_matrix/")
+
+DMSO10x = DMSO10x[rowSums(DMSO10x)>=10,]
+IKE3hr10x = IKE3hr10x[rowSums(IKE3hr10x)>=10,]
+IKE12hr10x = IKE12hr10x[rowSums(IKE12hr10x)>=10,]
+
+DMSOseurat = CreateSeuratObject(DMSO10x)
+IKE3hrSeurat = CreateSeuratObject(IKE3hr10x)
+IKE12hrSeurat = CreateSeuratObject(IKE12hr10x)
+
+remove(DMSO10x, IKE12hr10x, IKE3hr10x)
+
+DMSOseurat[["percent.mt"]] = PercentageFeatureSet(DMSOseurat, pattern = "^MT-")
+IKE3hrSeurat[["percent.mt"]] = PercentageFeatureSet(IKE3hrSeurat, pattern = "^MT-")
+IKE12hrSeurat[["percent.mt"]] = PercentageFeatureSet(IKE12hrSeurat, pattern = "^MT-")
+
+DMSOseurat@meta.data$log10GenesPerUmi = log10(DMSOseurat@meta.data$nFeature_RNA)/log10(DMSOseurat@meta.data$nCount_RNA)
+IKE3hrSeurat@meta.data$log10GenesPerUmi = log10(IKE3hrSeurat@meta.data$nFeature_RNA)/log10(IKE3hrSeurat@meta.data$nCount_RNA)
+IKE12hrSeurat@meta.data$log10GenesPerUmi = log10(IKE12hrSeurat@meta.data$nFeature_RNA)/log10(IKE12hrSeurat@meta.data$nCount_RNA)
+
+DMSOseurat = subset(DMSOseurat, subset = nCount_RNA < 28000 & percent.mt < 0.25 & log10GenesPerUmi > 0.73)
+IKE3hrSeurat = subset(IKE3hrSeurat, subset = nCount_RNA < 28000 & percent.mt < 0.25 & log10GenesPerUmi > 0.73)
+IKE12hrSeurat = subset(IKE12hrSeurat, subset = nCount_RNA < 28000 & percent.mt < 0.25 & log10GenesPerUmi > 0.73)
+
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+
+DMSOseurat <- CellCycleScoring(DMSOseurat, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+IKE3hrSeurat <- CellCycleScoring(IKE3hrSeurat, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+IKE12hrSeurat <- CellCycleScoring(IKE12hrSeurat, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+
+DMSOseurat = NormalizeData(DMSOseurat, normalization.method = "LogNormalize", scale.factor = 10000)
+IKE3hrSeurat = NormalizeData(IKE3hrSeurat, normalization.method = "LogNormalize", scale.factor = 10000)
+IKE12hrSeurat = NormalizeData(IKE12hrSeurat, normalization.method = "LogNormalize", scale.factor = 10000)
+
+DMSOseurat = FindVariableFeatures(DMSOseurat, selection.method = "vst", nfeatures = 2000)
+IKE3hrSeurat = FindVariableFeatures(IKE3hrSeurat, selection.method = "vst", nfeatures = 2000)
+IKE12hrSeurat = FindVariableFeatures(IKE12hrSeurat, selection.method = "vst", nfeatures = 2000)
+
+DMSOseurat = ScaleData(DMSOseurat, vars.to.regress = c("nCount_RNA"))
+IKE3hrSeurat = ScaleData(IKE3hrSeurat, vars.to.regress = c("nCount_RNA"))
+IKE12hrSeurat = ScaleData(IKE12hrSeurat, vars.to.regress = c("nCount_RNA"))
+
+DMSOseurat = RenameCells(DMSOseurat, add.cell.id = "DMSO")
+IKE3hrSeurat = RenameCells(IKE3hrSeurat, add.cell.id = "IKE03hr")
+IKE12hrSeurat = RenameCells(IKE12hrSeurat, add.cell.id = "IKE12hr")
+
+Integrated = merge(x = DMSOseurat, y = list(IKE3hrSeurat, IKE12hrSeurat))
+Integrated@meta.data$batch = substr(rownames(Integrated@meta.data), 1,5)
+
+DMSOseurat = NormalizeData(DMSOseurat, normalization.method = "LogNormalize", scale.factor = 10000) %>%
+  FindVariableFeatures(selection.method = "vst", nfeatures = 2500) %>%
+  ScaleData(vars.to.regress = c("nCount_RNA")) %>%
+  RunPCA()%>%
+  RunUMAP(reduction = "pca", dims = 1:30) %>%
+  RunTSNE(reduction = "pca", dims = 1:30)%>%
+  FindNeighbors(reduction = "pca", dims = 1:30)%>%
+  FindClusters(resolution = 0.20)%>%
+  RunALRA()
+
+scaleDataDMSOWu = scaledData[which(rownames(scaledData) %in% unlist(as.vector(WuEtAlSignatures))),]
+
+SCINAlabelsWuDMSO = SCINA(scaleDataDMSOWu, WuEtAlSignatures, max_iter = 100, convergence_n = 10, 
+                      convergence_rate = 0.999, sensitivity_cutoff = 0.9, rm_overlap=FALSE, allow_unknown=F)
+DMSOseurat = AddMetaData(DMSOseurat, metadata = SCINAlabelsWu$cell_labels , col.name = "SCINA.Cell.Labels.Wu")
+
+DimPlot(Integrated, reduction = "umap" , group.by = "SCINA.Cell.Labels.Wu")+
+  labs(title = "DMSO Cell Type Labeling")
+
+
+DefaultAssay(Integrated) = "RNA"
+Integrated = NormalizeData(Integrated, normalization.method = "LogNormalize", scale.factor = 10000) %>%
+  FindVariableFeatures(selection.method = "vst", nfeatures = 2500) %>%
+  ScaleData(vars.to.regress = c("nCount_RNA")) %>%
+  RunPCA()%>%
+  RunUMAP(reduction = "pca", dims = 1:30) %>%
+  RunTSNE(reduction = "pca", dims = 1:30)%>%
+  FindNeighbors(reduction = "pca", dims = 1:30)%>%
+  FindClusters(resolution = 0.20)%>%
+  RunALRA()
+
+BatchPlot = DimPlot(DMSOseurat, reduction = "umap" , group.by = "batch")
+ggsave(file = "treatmentUMAP.png",
+       units = c("in"),
+       height = 8,
+       width = 10,
+       dpi = 300,
+       BatchPlot)
+
+###Pseudobulk ###
+Integrated@meta.data$sample = sample(1:3, size = nrow(Integrated@meta.data), replace= T)
+counts = AggregateExpression(Integrated, 
+                             group.by = c("batch","sample"),
+                             assays= "RNA",
+                             slot = "counts",
+                             return.seurat = F)
+
+counts = counts[[1]]
+countsDF = as.data.frame(t(counts))
+
+
+rownames(countsDF) = c("DMSO_1","DMSO_2","DMSO_3"
+                       ,"IKE3hr_1","IKE3hr_2","IKE3hr_3"
+                       ,"IKE12hr_1","IKE12hr_2","IKE12hr_3")
+counts = as.matrix(t(countsDF))
+
+metaData = data.frame("Sample" = c(1,2,3,1,2,3,1,2,3), "Treatment" = c("DMSO","DMSO","DMSO"
+                                                                             ,"IKE3hr","IKE3hr","IKE3hr"
+                                                                             ,"IKE12hr","IKE12hr","IKE12hr"))
+rownames(metaData) = rownames(countsDF)
+
+DESeqObj =DESeqDataSetFromMatrix(countData = counts,
+                                 colData = metaData,
+                                 design =~ Treatment)
+dds = DESeq(DESeqObj)
+resultsNames(dds)
+
+resLFC3hr <- lfcShrink(dds, coef="Treatment_IKE3hr_vs_DMSO", type="apeglm")
+resLFC12hr <- lfcShrink(dds, coef="Treatment_IKE12hr_vs_DMSO", type="apeglm")
+
+resLFC3hrS = as.data.frame(resLFC3hr[(resLFC3hr$log2FoldChange > 0.5 | resLFC3hr$log2FoldChange < -0.5)
+                                     & resLFC3hr$padj < 0.01,])
+resLFC12hrS = as.data.frame(resLFC12hr[(resLFC12hr$log2FoldChange > 0.5 | resLFC12hr$log2FoldChange < -0.5)
+                                       & resLFC12hr$padj < 0.01,])
+
+res3hrCommon = resLFC3hrS[rownames(resLFC3hrS)%in%rownames(resLFC12hrS),]
+res12hrCommon = resLFC12hrS[rownames(resLFC12hrS)%in%rownames(resLFC3hrS),]
+
+res3hrCommon$gene = rownames(res3hrCommon)
+res12hrCommon$gene = rownames(res12hrCommon)
+
+res3hrCommon = res3hrCommon[,c(2,6)]
+res12hrCommon = res12hrCommon[,c(2,6)]
+colnames(res3hrCommon) = c("3hrlog2shrunken", "gene")
+colnames(res12hrCommon) = c("12hrlog2shrunken", "gene")
+resultsCommon = merge(res3hrCommon, res12hrCommon, by = "gene")
+
+isPositive = (resultsCommon$`3hrlog2shrunken` > 0) + (resultsCommon$`12hrlog2shrunken` > 0) 
+isNegative = (resultsCommon$`3hrlog2shrunken` < 0) + (resultsCommon$`12hrlog2shrunken` < 0)
+resultsCommon = resultsCommon[isPositive == 2 | isNegative == 2,]
+
+pseudoDownProcesses = enrichGO(gene = resultsCommon$gene[which(resultsCommon$`12hrlog2shrunken` <0)],
+                               OrgDb = "org.Hs.eg.db",
+                               keyType = "SYMBOL",
+                               ont = "BP")
+
+pseudoUpProcesses = enrichGO(gene = resultsCommon$gene[which(resultsCommon$`12hrlog2shrunken`>0)],
+                             OrgDb = "org.Hs.eg.db",
+                             keyType = "SYMBOL",
+                             ont = "BP")
+
+downPlot = barplot(pseudoUpProcesses, showCategory=20) 
+
+barplot(pseudoUpProcesses, showCategory=20)
+
+write.csv(pseudoUpProcesses@result, "CommonIKEGenesUP.csv")
+write.csv(pseudoDownProcesses@result, "CommonIKEGenesDown.csv")
+
+resLFC3hr$gene = rownames(resLFC3hr)
+resLFC12hr$gene = rownames(resLFC12hr)
+
+resLFC3hr$score = sign(resLFC3hr$log2FoldChange)*log10(resLFC3hr$padj)
+resLFC12hr$score = sign(resLFC12hr$log2FoldChange)*log10(resLFC12hr$padj)
+
+resLFC3hr$score[resLFC3hr$score == Inf] = 310
+resLFC3hr$score[resLFC3hr$score == -Inf] = -310
+resLFC12hr$score[resLFC12hr$score == Inf] = 310
+resLFC12hr$score[resLFC12hr$score == -Inf] = -310
+resLFC3hr = as.data.frame(resLFC3hr)
+resLFC12hr = as.data.frame(resLFC12hr)
+
+resLFC3hr = resLFC3hr[order(resLFC3hr$score, decreasing = T),]
+resLFC12hr = resLFC12hr[order(resLFC12hr$score, decreasing = T),]
+
+resLFC3hr = resLFC3hr[,c(7,6)]
+resLFC12hr = resLFC12hr[,c(7,6)]
+
+write.csv(resLFC3hr, "pseudo3hr.csv")
+write.csv(resLFC12hr, "pseudo12hr.csv")
+
+DefaultAssay(Integrated) = "alra"
+scaledData = GetAssayData(Integrated, slot = "data")
+WuEtAlSignatures = read.csv("geneSets/scSubtypeWuEtAl2021.csv")
+WuEtAlSignatures[WuEtAlSignatures == ""] = NA
+WuEtAlSignatures = as.list(WuEtAlSignatures)
+WuEtAlSignatures = lapply(WuEtAlSignatures, unique)
+scaleDataWu = scaledData[which(rownames(scaledData) %in% unlist(as.vector(WuEtAlSignatures))),]
+
+
+SCINAlabelsWu = SCINA(scaleDataWu, WuEtAlSignatures, max_iter = 100, convergence_n = 10, 
+                      convergence_rate = 0.999, sensitivity_cutoff = 0.9, rm_overlap=FALSE, allow_unknown=F)
+Integrated = AddMetaData(Integrated, metadata = SCINAlabelsWu$cell_labels , col.name = "SCINA.Cell.Labels.Wu")
+
+
+File = DimPlot(Integrated, reduction = "umap" , group.by = "SCINA.Cell.Labels.Wu")+
+  labs(title = "Cell Type Labeling")
+
+ggsave(file = "WuCellType.png",
+       units = c("in"),
+       height = 8,
+       width = 10,
+       dpi = 300,
+       File)
+
+erastinResponse = read.csv("geneSets/Response to Erastin Signature.csv")
+erastinResponse = as.list(erastinResponse)
+
+ESintegratedErastin = enrichIt(obj = Integrated,
+                               gene.sets = erastinResponse,
+                               groups = 1000, cores = 10,
+                               min.size = 5)
+Integrated = AddMetaData(Integrated, metadata = ESintegratedErastin$Response.to.xCT.inhibition, col.name = "Response.to.xCT.inhibition")
+
+
+for(i in 1:4){
+  assign(x = paste("plot", i-1, sep = ""), 
+         value = RidgePlot(object = subset(Integrated, subset = seurat_clusters == i-1),
+                           group.by = "batch", features = "Response.to.xCT.inhibition",
+                           cols = paletteer_d("MetBrewer::Egypt", n = 4))+
+           labs(title = ""))
+}
+figure <- ggarrange(plot0, plot1, plot2, plot3, plot4, plot5,
+                    labels = c("Cluster0", "Cluster1", "Cluster2", "Cluster3","Cluster4","Cluster5"),
+                    ncol = 3, nrow = 2)+
+  labs(title = "Response to xCT Inhibition")
+png(filename = "Rplots/ErastinPlots/Xct Inhibition Ridge.png", width = 3000, height = 1200)
+figure
+dev.off()
+
+bindingIsActive("org.Hs.egPFAM", getNamespace("org.Hs.eg.db"))
+#### BITFAM ####
+install.packages("rstan", type = "source")
+devtools::install_github("jaleesr/BITFAM")
+library(BITFAM)
+data_matrix_normalized = Integrated@assays$alra@data
+
+sink(file = "lm_output.txt")
+BITFAM_res <- BITFAM(data = data_matrix_normalized, 
+                     species = "human", scATAC_obj = NA, ncores = parallel::detectCores())
+Z <- BITFAM_activities(BITFAM_res)
+write.csv(Z, file = "BITFAMresults.csv")
+save(BITFAM_res, file = "bitfam.Rdata")
+sink(file = NULL)
+
+cell_type_df <- data.frame(LuminalA = ifelse(Integrated$SCINA.Cell.Labels.Wu == "LumA", 1, 0),
+                           LuminalB = ifelse(Integrated$SCINA.Cell.Labels.Wu == "LumB", 1, 0),
+                           Her2Amp = ifelse(Integrated$SCINA.Cell.Labels.Wu == "Her2E", 1, 0),
+                           Basal = ifelse(Integrated$SCINA.Cell.Labels.Wu == "Basal", 1, 0))
+
+library(randomForest)
+Z <- as.data.frame(Z)
+Z_LumA = cbind(Z, cell_type_df$LuminalA)
+colnames(Z_LumA)[346] <- "LuminalA"
+Z_LumA$LuminalA <- factor(Z_LumA$LuminalA )
+fit_rfLumA <- randomForest(LuminalA~., data = Z_LumA)
+LuminalA_tf_top10 <- importance(fit_rfLumA)[order(importance(fit_rfLumA)[, 1], decreasing = T), ][1:10]
+
+# LumB
+Z_LumB = cbind(Z, cell_type_df$LuminalB)
+colnames(Z_LumB)[346] <- "LuminalB"
+Z_LumB$LuminalB <- factor(Z_LumB$LuminalB )
+fit_rfLumB <- randomForest(LuminalB~., data = Z_LumB)
+LuminalB_tf_top10 <- importance(fit_rfLumB)[order(importance(fit_rfLumB)[, 1], decreasing = T), ][1:10]
+
+#Her2Amp
+Z_LumHer2 = cbind(Z, cell_type_df$Her2Amp)
+colnames(Z_LumHer2)[346] <- "Her2Amp"
+Z_LumHer2$Her2Amp <- factor(Z_LumHer2$Her2Amp )
+fit_rfHer2 <- randomForest(Her2Amp~., data = Z_LumHer2)
+Her2_tf_top10 <- importance(fit_rfHer2)[order(importance(fit_rfHer2)[, 1], decreasing = T), ][1:10]
+
+#Basal
+Z_Basal = cbind(Z, cell_type_df$Basal)
+colnames(Z_Basal)[346] <- "Basal"
+Z_Basal$Basal <- factor(Z_Basal$Basal )
+fit_rfBasal <- randomForest(Basal~., data = Z_Basal)
+Basal_tf_top10 <- importance(fit_rfBasal)[order(importance(fit_rfBasal)[, 1], decreasing = T), ][1:10]
+
+
+
+
+
+
+
+
+## Build the inferred TF activities for selected TFs
+selected_TF_Z <- Z[, names(c(LuminalA_tf_top10, LuminalB_tf_top10, Her2_tf_top10, Basal_tf_top10))]
+selected_TF_Z <- apply(selected_TF_Z, 2, function(x) (x-min(x))/(max(x)-min(x)))
+label <- Integrated$SCINA.Cell.Labels.Wu
+
+## Build the dataframe for heatmap
+data_fr <- data.frame(cells = rep(rownames(selected_TF_Z), each = 40), TF = rep(colnames(selected_TF_Z), 31097), stringsAsFactors = F)
+data_fr$activity <- as.vector(as.matrix(t(selected_TF_Z)))
+data_fr$cell_type <- factor(rep(label, each = 40))
+data_fr$TF <- factor(data_fr$TF, levels = colnames(selected_TF_Z))
+
+
+ggplot(data_fr, mapping = aes(x = cells, y = TF, fill = activity)) + geom_tile() +
+  scale_fill_gradient(low = "white",    
+                      high = "red",
+                      name = "Activity") +
+  scale_y_discrete(position = "right", label = colnames(selected_TF_Z)) +
+  facet_grid(facets = ~cell_type,
+             drop = TRUE,
+             space = "free",
+             scales = "free",
+             aes(fill=cell_type)) +
+  theme(axis.title.x=element_blank(),
+        axis.text.x=element_blank(), 
+        axis.title.y=element_blank(),
+        axis.text.y=element_text(size = 12, face="bold"), 
+        strip.text = element_text("none")) 
+
+celltypedf2 = data.frame(Luminal = ifelse(Integrated$SCINA.Cell.Labels.Wu == "LumA" | Integrated$SCINA.Cell.Labels.Wu == "LumB" , 1, 0),
+                         nonLuminal = ifelse(Integrated$SCINA.Cell.Labels.Wu == "Basal" | Integrated$SCINA.Cell.Labels.Wu == "Her2E", 1, 0))
+
+Z_Lum = cbind(Z, celltypedf2$Luminal)
+colnames(Z_Lum)[346] <- "Luminal"
+Z_Lum$Luminal <- factor(Z_Lum$Luminal )
+fit_rfLum <- randomForest(Luminal~., data = Z_Lum)
+Luminal_tf_top10 <- importance(fit_rfLum)[order(importance(fit_rfLum)[, 1], decreasing = T), ][1:10]
+
+# LumB
+Z_nonLum = cbind(Z, celltypedf2$nonLuminal)
+colnames(Z_nonLum)[346] <- "nonLuminal"
+Z_nonLum$nonLuminal <- factor(Z_nonLum$nonLuminal )
+fit_rfnonLuminal <- randomForest(nonLuminal~., data = Z_nonLum)
+nonLuminal_tf_top10 <- importance(fit_rfnonLuminal)[order(importance(fit_rfnonLuminal)[, 1], decreasing = T), ][1:10]
+
+
+
+## Build the inferred TF activities for selected TFs
+selected_TF_Z2 <- Z[, names(c(Luminal_tf_top10, nonLuminal_tf_top10))]
+selected_TF_Z2 <- apply(selected_TF_Z2, 2, function(x) (x-min(x))/(max(x)-min(x)))
+label <- Integrated$SCINA.Cell.Labels.Wu
+
+## Build the dataframe for heatmap
+data_fr2 <- data.frame(cells = rep(rownames(selected_TF_Z2), each = 20), TF = rep(colnames(selected_TF_Z2), 31097), stringsAsFactors = F)
+data_fr2$activity <- as.vector(as.matrix(t(selected_TF_Z2)))
+data_fr2$cell_type <- factor(rep(label, each = 20))
+data_fr2$TF <- factor(data_fr2$TF, levels = colnames(selected_TF_Z2))
+
+ggplot(data_fr2, mapping = aes(x = cells, y = TF, fill = activity)) + geom_tile() +
+  scale_fill_gradient(low = "white",    
+                      high = "red",
+                      name = "Activity") +
+  scale_y_discrete(position = "right", label = colnames(selected_TF_Z2)) +
+  facet_grid(facets = ~cell_type,
+             drop = TRUE,
+             space = "free",
+             scales = "free",
+             aes(fill=cell_type)) +
+  theme(axis.title.x=element_blank(),
+        axis.text.x=element_blank(), 
+        axis.title.y=element_blank(),
+        axis.text.y=element_text(size = 12, face="bold"), 
+        strip.text = element_text("none")) 
+
+
+selected_TF_GATA3 <- Z[, "GATA3"]
+data_fr2 <- data.frame(cells = rownames(selected_TF_Z2), TF = "GATA3", stringsAsFactors = F)
+data_fr2$activity = selected_TF_GATA3
+data_fr2$cell_type <- factor(label)
+
+ggplot(data_fr2, aes(y = activity, fill = cell_type, x = cell_type))+
+  geom_boxplot()
+
+Integrated$Luminal = grepl("Lum", Integrated$SCINA.Cell.Labels.Wu,)
+
+VlnPlot(object = Integrated, group.by = 'Luminal', features = 'TIMP2', pt.size=0)+
+  geom_boxplot(position=position_dodge(1))
+
+Integrated$Luminal = str_replace_all(Integrated$Luminal, pattern = "TRUE", replacement = "Luminal")
+Integrated$Luminal = str_replace_all(Integrated$Luminal, pattern = "FALSE", replacement = "NonLuminal")
+
+Integrated$Luminal = str_replace_all(Integrated$Luminal, pattern = "Non-Responder", replacement = "Non-Responder")
+Integrated$Luminal = str_replace_all(Integrated$Luminal, pattern = "NonNon-Responder", replacement = "Responder")
+
+VlnPlot(object = Integrated, group.by = 'Luminal', features = 'LAMC1') + 
+  geom_boxplot(position=position_dodge(1))
+
+Idents(Integrated) = "Luminal"
+LuminalDE = FindMarkers(Integrated, ident.1 = "Luminal",ident.2 = "NonLuminal")
+LuminalDE$GENE = rownames(LuminalDE)
+
+load(file = "geneSets/geneSets/surface.genes.rda")
+
+LuminalSurfaceDE = LuminalDE[LuminalDE$GENE %in% surface.genes,]
+write.csv(LuminalDE, "DESeqOutputs/SingleCellOrganoidLuminalDE.csv")
+write.csv(LuminalSurfaceDE, "DESeqOutputs/SingleCellOrganoidLuminalSurfaceExpression.csv")
+
+
+GOexternalsidePlasma = read.delim("geneSets/GO_term_summary_20221103_204213.txt", row.names = NULL)
+GOexternalsidePlasma = toupper(sub("-.*", "", GOexternalsidePlasma$MGI.Gene.Marker.ID))
+DEGOexternalside = LuminalDE[LuminalDE$GENE %in% GOexternalsidePlasma,]
+
+Merged = c("BCAM","CELSR2","ERBB3", "HSPB1","SLC16A6","SDC4","TPBG","ECE1","SLC4A7","ALCAM","PCDH1","HSPA2",
+           "FGFR3", "CLIC4","ATP1B3","VEGFA","CALR","EPCAM","CLDN1","MSN","SLC7A5","GABRP","BCAM","CELSR2","ERBB3")
+
+
+SurfaceMerged = LuminalDE[LuminalDE$GENE %in% Merged,]
+
+
+
+FeaturePlot(Integrated, reduction = "umap" , features = "TACSTD2")+ 
+  labs(title = "TACSTD2")
+
+median(unlist(FetchData(Integrated, vars = "NRP2")))
+mean(unname(unlist(FetchData(Integrated, vars = "NRP2"))))
+
+Integrated$TACSTD2expressing = FetchData(Integrated, vars = "TACSTD2") > quantile(unname(unlist(FetchData(Integrated, vars = "TACSTD2"))), probs = 0.7) 
+
+#Find Differentially expressed TFs#
+TFs = read.csv("geneSets/TranscriptionFactors.csv")
+TFLuminal = LuminalDE[LuminalDE$GENE %in% TFs$Gene,]
+Integrated$Response.to.xCT.inhibition
+Integrated[which(Integrated$SCINA.Cell.Labels.Wu == "Basal" & Integrated$batch == "DMSO")]
+subset(x = Integrated, subset = batch == "DMSO")
+
+
+basal3hr = t.test(Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "Basal" & Integrated@meta.data$batch == "DMSO_")],
+                  Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "Basal" & Integrated@meta.data$batch == "IKE03")])
+basal12hr = t.test(Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "Basal" & Integrated@meta.data$batch == "DMSO_")],
+                  Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "Basal" & Integrated@meta.data$batch == "IKE12")])
+
+Her2E3hr = t.test(Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "Her2E" & Integrated@meta.data$batch == "DMSO_")],
+                  Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "Her2E" & Integrated@meta.data$batch == "IKE03")])
+Her2E12hr = t.test(Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "Her2E" & Integrated@meta.data$batch == "DMSO_")],
+                   Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "Her2E" & Integrated@meta.data$batch == "IKE12")])
+
+LumA3hr = t.test(Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumA" & Integrated@meta.data$batch == "DMSO_")],
+                  Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumA" & Integrated@meta.data$batch == "IKE03")])
+LumA12hr = t.test(Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumA" & Integrated@meta.data$batch == "DMSO_")],
+                   Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumA" & Integrated@meta.data$batch == "IKE12")])
+
+LumB3hr = t.test(Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumB" & Integrated@meta.data$batch == "DMSO_")],
+                  Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumB" & Integrated@meta.data$batch == "IKE03")])
+LumB12hr = t.test(Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumB" & Integrated@meta.data$batch == "DMSO_")],
+                   Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumB" & Integrated@meta.data$batch == "IKE12")])
+
+basal3hr
+basal12hr
+Her2E3hr
+LumA12hr
+
+wilcox.test(Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumA" & Integrated@meta.data$batch == "DMSO_")],
+            Integrated@meta.data$Response.to.xCT.inhibition[which(Integrated@meta.data$SCINA.Cell.Labels.Wu == "LumA" & Integrated@meta.data$batch == "IKE03")])
+
+
+set_lib_paths <- function(lib_vec) {
+  
+  lib_vec <- normalizePath(lib_vec, mustWork = TRUE)
+  
+  shim_fun <- .libPaths
+  shim_env <- new.env(parent = environment(shim_fun))
+  shim_env$.Library <- character()
+  shim_env$.Library.site <- character()
+  
+  environment(shim_fun) <- shim_env
+  shim_fun(lib_vec)
+  
+}
+set_lib_paths("/home/emmet.karner-umw/R/x86_64-pc-linux-gnu-library/4.3")
+.libPaths()
+
+
+
+
+#### Try Boxplot ####
+
+labelVect = unique(Integrated@meta.data$SCINA.Cell.Labels.Wu)
+
+
+
+figure <- ggarrange(plot0, plot1, plot2, plot3,
+                    labels = c(labelVect[1], labelVect[2], labelVect[3], labelVect[4]),
+                    ncol = 3, nrow = 2)+
+  labs(title = "Response to xCT Inhibition")
+
+figure
+
+LumAMean = mean(subset(subset(Integrated, subset = SCINA.Cell.Labels.Wu == "LumA") , 
+                       subset = batch == "DMSO_")$Response.to.xCT.inhibition )
+LumBMean = mean(subset(subset(Integrated, subset = SCINA.Cell.Labels.Wu == "LumB") , 
+                       subset = batch == "DMSO_")$Response.to.xCT.inhibition )
+HER2Mean = mean(subset(subset(Integrated, subset = SCINA.Cell.Labels.Wu == "Her2E") , 
+                                  subset = batch == "DMSO_")$Response.to.xCT.inhibition )
+BasalMean = mean(subset(subset(Integrated, subset = SCINA.Cell.Labels.Wu == "Basal") , 
+                        subset = batch == "DMSO_")$Response.to.xCT.inhibition )
+
+normalizedErastin = vector(mode = "numeric", length = ncol(Integrated))
+
+for(i in 1:length(normalizedErastin)){
+  if(Integrated$SCINA.Cell.Labels.Wu[i] == "LumA"){
+    normalizedErastin[i] = Integrated$Response.to.xCT.inhibition[i]/LumAMean
+  }
+  else if(Integrated$SCINA.Cell.Labels.Wu[i] == "LumB"){
+    normalizedErastin[i] = Integrated$Response.to.xCT.inhibition[i]/LumBMean
+  }
+  else if(Integrated$SCINA.Cell.Labels.Wu[i] == "Her2E"){
+    normalizedErastin[i] = Integrated$Response.to.xCT.inhibition[i]/HER2Mean
+  }
+  else if(Integrated$SCINA.Cell.Labels.Wu[i] == "Basal"){
+    normalizedErastin[i] = Integrated$Response.to.xCT.inhibition[i]/BasalMean
+  }
+}
+Integrated$Normalized.Response.to.xCT.inhibition = normalizedErastin
+
+Integrated@meta.data$batch = as.factor(Integrated@meta.data$batch)
+for(i in 1:4){
+  assign(x = paste("plot", i-1, sep = ""), 
+         value = VlnPlot(object = subset(subset(Integrated, subset = SCINA.Cell.Labels.Wu == labelVect[i])),
+                         group.by = "batch", features = "PTGS2",
+                         cols = paletteer_d("MetBrewer::Egypt", n = 3))+
+           labs(title = "")+
+           geom_boxplot(position=position_dodge(1))+
+           ylab("PTGS2"))
+}
+
+figure <- ggarrange(plot0, plot1, plot2, plot3,
+                    labels = c(labelVect[1], labelVect[2], labelVect[3], labelVect[4]),
+                    ncol = 2, nrow = 2)+
+  labs(title = "PTGS2")
+
+DMSOheterogeneityPathways = enrichGO(gene = DMSOseurat@assays[["RNA"]]@var.features,
+         OrgDb = "org.Hs.eg.db",
+         keyType = "SYMBOL",
+         ont = "BP")
+barplot(DMSOheterogeneityPathways, showCategory=100)
+write.csv(DMSOheterogeneityPathways@result, "geneSets/OrganoidHeterogeneityPathways.csv")
+
+labelVectGene = c(TRUE,FALSE)
+for(i in 1:2){
+  assign(x = paste("plot", i-1, sep = ""), 
+         value = VlnPlot(object = subset(subset(Integrated, subset = TACSTD2expressing == labelVectGene[i])),
+                           group.by = "batch", features = "CHAC1",
+                           cols = paletteer_d("MetBrewer::Egypt", n = 3))+
+           geom_boxplot(position=position_dodge(1))+
+           labs(title = "")+
+           ylab("CHAC1"))
+}
+
+figure <- ggarrange(plot0, plot1,
+                    labels = c(labelVectGene[1], labelVectGene[2]),
+                    ncol = 2, nrow = 1)+
+  labs(title = "CHAC1")
+
+
+figure
+
+
+
+
+#### Try to use CopyKat on uniform population ####
+copykat.DMSO <- copykat(rawmat=as.matrix(DMSOseurat@assays$RNA@counts), id.type="S", ngene.chr=5, win.size=25, 
+                         KS.cut=0.1, sam.name="DMSO", distance="euclidean", norm.cell.names="",
+                         output.seg="FLASE", plot.genes="TRUE", genome="hg20",n.cores=4)
+
+pred.test <- data.frame(copykat.DMSO$prediction)
+DMSOseurat = AddMetaData(DMSOseurat, pred.test)
+

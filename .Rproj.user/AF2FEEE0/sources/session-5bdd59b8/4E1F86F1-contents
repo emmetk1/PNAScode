@@ -1,0 +1,245 @@
+library(TCGAbiolinks)
+library(tidyverse)
+library(maftools)
+library(pheatmap)
+library(SummarizedExperiment)
+library(DESeq2)
+library(umap)
+library(magrittr)
+library(slingshot)
+library(RColorBrewer)
+library(biomaRt)
+library(org.Hs.eg.db)
+library(tidyverse)
+library(tradeSeq)
+library(scran)
+library(EnhancedVolcano)
+library(ggplot2)
+
+# Get a list of projects
+gdcprojects = getGDCprojects()
+getProjectSummary('TCGA-BRCA')
+
+query_TCGA = GDCquery(project = "TCGA-BRCA",
+                      data.category = 'Transcriptome Profiling',
+                      experimental.strategy = "RNA-Seq",
+                      workflow.type = "STAR - Counts",
+                      access = "open")
+
+GDCdownload(query = query_TCGA)
+
+dat <- GDCprepare(query = query_TCGA, save = TRUE, save.filename = "exp.rda")
+rna <- as.data.frame(SummarizedExperiment::assay(dat))
+rna = rna[,colnames(rna) %in% rownames(clinical)[which(clinical$paper_BRCA_Subtype_PAM50 != "Normal")]]
+clinical = clinical[which(clinical$paper_BRCA_Subtype_PAM50 != "Normal"),]
+clinical = data.frame(dat@colData)
+clinical$PAM50 <- as.factor(clinical$paper_BRCA_Subtype_PAM50)
+
+
+#### Convert Ensemble to gene ID ####
+rna = rna[!duplicated(str_extract(rownames(rna), "[^.]+")),]
+rownames(rna) = str_extract(rownames(rna), "[^.]+")
+
+listEnsembl()
+ensembl = useEnsembl(biomart = "genes")
+datasets = listDatasets(ensembl)
+ensembl.con = useMart("ensembl", dataset = "hsapiens_gene_ensembl")
+
+
+attr = listAttributes(ensembl.con)
+filters = listFilters(ensembl.con)
+ensemblDF = mrna_attributes <- getBM(attributes=c("external_gene_name",
+                                                  "ensembl_gene_id",
+                                                  "gene_biotype",
+                                                  "transcript_start",
+                                                  "transcript_end"),
+                                     filters = c("ensembl_gene_id"),
+                                     values = rownames(mrna_df),
+                                     mart = mart)
+
+
+
+rna = rna[!ensemblDF$external_gene_name =="",]
+ensemblDF = ensemblDF[!ensemblDF$external_gene_name =="",]
+rna = rna[which(rownames(rna) %in% ensemblDF$ensembl_gene_id),]
+ensemblDF = ensemblDF[ensemblDF$ensembl_gene_id %in% rownames(rna),]
+rna = rna[!duplicated(ensemblDF$external_gene_name),]
+ensemblDF = ensemblDF[!duplicated(ensemblDF$external_gene_name),]
+
+rownames(rna) = ensemblDF$external_gene_name
+
+clinical$BasalLuminal = rep(times = nrow(clinical), "non-Luminal")
+for(i in 1:nrow(clinical)){
+  if(grepl(pattern = "Lum",clinical$PAM50[i])){
+    clinical$BasalLuminal[i] = "Luminal"
+  }
+}
+
+dds <- DESeqDataSetFromMatrix(countData = rna,
+                              colData = clinical,
+                              design = ~ BasalLuminal)
+dds = DESeq(dds)
+
+vsdata = vst(dds, blind = F)
+plotPCA(vsdata, intgroup = "BasalLuminal")
+
+plotDispEsts(dds)
+res = results(dds, contrast = c("BasalLuminal","Luminal","non-Luminal"))
+
+res$gene = rownames(res)
+View(as.data.frame(res))
+
+TCGAseurat = CreateSeuratObject(counts = rna,
+                   meta.data = clinical)
+TCGAseurat = TCGAseurat %>%
+  NormalizeData() %>%
+  FindVariableFeatures(selection.method = "mvp") %>%
+  ScaleData(do.scale = F) %>%
+  RunPCA() %>%
+  RunUMAP(dims = 1:40) %>%
+  FindNeighbors(dims = 1:40) %>%
+  FindClusters(resolution = 0.5)
+
+dimredTCGA <- TCGAseurat@reductions$umap@cell.embeddings
+clusteringTCGA <- TCGAseurat$RNA_snn_res.1
+countsTCGA <- as.matrix(TCGAseurat@assays$RNA@counts[TCGAseurat@assays$RNA@var.features, ])
+lineagesTCGA <- getLineages(data = dimredTCGA, clusterLabels = clusteringTCGA, start.clus = "3")
+
+
+
+pal <- c(RColorBrewer::brewer.pal(9, "Set1"), RColorBrewer::brewer.pal(8, "Set2"))
+par(mfrow = c(1, 2))
+plot(dimredTCGA[, 1:2], col = pal[clusteringTCGA], cex = 0.5, pch = 16)
+for (i in levels(clusteringTCGA)) {
+  text(mean(dimredTCGA[clusteringTCGA == i, 1]), mean(dimredTCGA[clusteringTCGA == i, 2]), labels = i, font = 2)
+}
+plot(dimredTCGA[, 1:2], col = pal[clusteringTCGA], cex = 0.5, pch = 16)
+lines(SlingshotDataSet(lineagesTCGA), lwd = 3, col = "black")
+
+curvesTCGA <- getCurves(lineagesTCGA, thresh = 0.01, stretch = 0.8, allow.breaks = FALSE, shrink = 0.99)
+plot(dimredTCGA[, 1:2], col = pal[clusteringTCGA], asp = 1, pch = 16)
+lines(SlingshotDataSet(curvesTCGA), lwd = 3, col = "black")
+
+
+DimPlot(TCGAseurat, reduction = "umap", group.by = "RNA_snn_res.1")
+FeaturePlot(TCGAseurat, reduction = "umap", features = "ESR1")
+
+sce <- fitGAM(counts = countsTCGA, sds = curvesTCGA)
+
+plotGeneCount(curvesTCGA, countsTCGA, clusters = clusteringTCGA, models = sce)
+pseudotime_association <- associationTest(sce)
+pseudotime_association$fdr <- p.adjust(pseudotime_association$pvalue, method = "fdr")
+pseudotime_association <- pseudotime_association[order(pseudotime_association$pvalue), ]
+pseudotime_association$feature_id <- rownames(pseudotime_association)
+
+plot_differential_expression <- function(feature_id) {
+  feature_id <- pseudotime_association %>% filter(pvalue < 0.05) %>% top_n(1, -waldStat) %>% pull(feature_id)
+  cowplot::plot_grid(plotGeneCount(curvesTCGA, countsTCGA, gene = feature_id[1], clusters = clusteringTCGA, models = sce) + ggplot2::theme(legend.position = "none"), 
+                     plotSmoothers(sce, as.matrix(countsTCGA), gene = feature_id[1]))
+}
+
+feature_id <- pseudotime_association %>% filter(pvalue < 0.05) %>% top_n(1, -waldStat) %>% pull(feature_id)
+plot_differential_expression(feature_id)
+
+startRes <- startVsEndTest(sce)
+startRes$fdr <- p.adjust(startRes$pvalue, method = "fdr")
+startRes <- startRes[order(startRes$pvalue), ]
+startRes$feature_id <- rownames(startRes)
+
+
+saveRDS(rna, file = "rna.rds")
+saveRDS(clinical, file = "metadata.rds")
+
+
+
+##### Volcano plot #####
+
+EnhancedVolcano(res,
+                lab = rownames(res),
+                x = 'log2FoldChange',
+                y = 'pvalue',
+                selectLab = c("GATA3" ,"SLC7A11","ACSL4"),
+                xlab = bquote(~Log[2]~ 'fold change'),
+                pCutoff = .01,
+                FCcutoff = 1,
+                pointSize = 4.0,
+                labSize = 4.0,
+                labCol = 'black',
+                labFace = 'bold',
+                boxedLabels = TRUE,
+                colAlpha = 4/5,
+                legendPosition = 'right',
+                legendLabSize = 14,
+                legendIconSize = 4,
+                drawConnectors = TRUE,
+                widthConnectors = 1.0,
+                colConnectors = 'black',
+                max.overlaps = 50)
+
+write.csv(as.data.frame(res), "TCGAluminal.csv")
+
+TCGADisp = data.frame(gene = rownames(dds), dispersion = mcols(dds)$dispersion, baseMean = mcols(dds)$baseMean)
+names(mcols(dds))
+TCGADisp = TCGADisp[TCGADisp$baseMean >1000,]
+
+ggplot(TCGADisp, aes(baseMean, dispersion))+
+  geom_point()
+
+names(mcols(dds))
+
+topVarGenes <- head(order(rowVars(cpm_with_log2), decreasing = TRUE), 1000)
+mat_1  <- cpm_with_log2[topVarGenes, ]
+
+TCGAfpm = fpm(dds, robust = TRUE)
+
+TCGAfpm = as.data.frame(TCGAfpm)
+TCGAfpm$Variation <- TCGAVar
+
+
+TCGAVar = rowVars(log2(TCGAfpm),useNames = F)
+
+
+TCGAvarDF = data.frame(gene = rownames(TCGAfpm), Variation = TCGAVar)
+
+top500 = head(TCGAvarDF$gene,500)
+top1000 = head(TCGAvarDF$gene, 1000)
+
+
+write.csv(TCGAvarDF,"TCGAlog2variation.csv")
+
+TCGAvarDF$baseMEan = mcols(dds)$baseMean
+TCGAvarDF$baseVar = log2(mcols(dds)$baseVar)
+
+TCGAvarDF = TCGAvarDF[order(TCGAvarDF$Variation, decreasing = TRUE),]
+TCGAvarDF$order = 1:nrow(TCGAvarDF)
+TCGAvarDF$VariableFeature = TCGAvarDF$order < 180
+TCGAvarDF$VariableFeature = as.character(TCGAvarDF$VariableFeature)
+VariableFeatureVect = vector(mode = "character", length = nrow(TCGAvarDF))
+for( i in 1: nrow(TCGAvarDF)){
+  if(TCGAvarDF$gene[i] %in% TranscriptionFactors & TCGAvarDF$VariableFeature[i] == "TRUE"){
+    TCGAvarDF$VariableFeature[i] = "Transcription Factor"
+  }
+  else if(TCGAvarDF$VariableFeature[i] =="TRUE"){
+    TCGAvarDF$VariableFeature[i] = "Variable Gene"
+  }
+  else if(TCGAvarDF$VariableFeature[i] == "FALSE"){
+    TCGAvarDF$VariableFeature[i] = "Non-Variable Gene"
+  }
+}
+
+ggplot(TCGAvarDF, aes(x = baseMEan, y = Variation, color = VariableFeature))+
+  geom_point()+
+  scale_x_log10(limits = c(1,1000000))+
+  theme_classic()+
+  labs("1 Percent")
+
+TranscriptionFactors = read.csv("TranscriptionFactors.csv")
+TranscriptionFactors = TranscriptionFactors$Gene
+
+fpmTCGA = as.data.frame(t(TCGAfpm))
+
+head(colnames(fpmTCGA))
+ggplot(fpmTCGA, aes(x= GATA3, y = ITGB1))+
+  geom_point()
+
+

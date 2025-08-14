@@ -1,0 +1,27 @@
+{
+    "id": "A889A667",
+    "path": "~/Emmet/SingleCellFerroptosis/PNAScode/TCGA variation Script.R",
+    "project_path": "TCGA variation Script.R",
+    "type": "r_source",
+    "hash": "0",
+    "contents": "",
+    "dirty": false,
+    "created": 1755039081889.0,
+    "source_on_save": false,
+    "relative_order": 8,
+    "properties": {
+        "tempName": "Untitled1",
+        "source_window_id": "",
+        "Source": "Source",
+        "cursorPosition": "13,17",
+        "scrollLine": "0"
+    },
+    "folds": "18|79|29|0|\n30|75|40|0|\n41|44|57|0|\n58|79|75|0|\n76|83|95|1|\n96|29|103|0|\n",
+    "lastKnownWriteTime": 1755191106,
+    "encoding": "UTF-8",
+    "collab_server": "",
+    "source_window": "",
+    "last_content_update": 1755191106661,
+    "read_only": false,
+    "read_only_alternatives": []
+}

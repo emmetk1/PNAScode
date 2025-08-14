@@ -1,0 +1,309 @@
+library(DESeq2)
+library(ggplot2)
+library(dplyr)
+library(stringr)
+library(ComplexHeatmap)
+library(org.Hs.eg.db)
+library(readr)
+library(paletteer)
+library(tidyr)
+library(RColorBrewer)
+library(circlize)
+library(ggpubr)
+
+metadata = read.csv("sample_info.csv")
+expressionData = read.csv("Gene Sets/OmicsExpressionProteinCodingGenesTPMLogp1.csv")
+rownames(expressionData) = expressionData$X
+expressionData$X = NULL
+rownames(metadata) = metadata$DepMap_ID
+metadata$DepMap_ID = NULL
+CTRPdata = read.csv("Gene Sets/Erastin Sensitivity.csv")
+rownames(CTRPdata) = CTRPdata$na
+CTRPdata$na = NULL
+
+
+
+## This is where you put specifications of what cells you want to find the compound correlations for
+metadata = metadata[metadata$primary_disease == "Breast Cancer" & metadata$default_growth_pattern == "2D: adherent",]
+
+#Include only metadata submissions that have expression data and drug sensitivity
+metadata = metadata[metadata$stripped_cell_line_name %in% colnames(CTRPdata),]
+metadata = metadata[rownames(metadata) %in% rownames(expressionData),]
+
+#Select expression and drug data for cells in metadata
+expressionDataSelect = expressionData[which(rownames(expressionData) %in% rownames(metadata)),]
+CTRPdata = CTRPdata[,colnames(CTRPdata) %in% metadata$stripped_cell_line_name]
+colnames(expressionDataSelect) = gsub("\\..*", "", colnames(expressionDataSelect))
+
+#Get all of the data in the same order
+expressionDataSelect = expressionDataSelect[order(rownames(expressionDataSelect)),]
+metadata = metadata[order(rownames(metadata)),]
+rownames(metadata) = metadata$stripped_cell_line_name
+rownames(expressionDataSelect) = metadata$stripped_cell_line_name
+expressionDataSelect = expressionDataSelect[order(rownames(expressionDataSelect)),]
+metadata = metadata[order(rownames(metadata)),]
+
+#Merge CTRP data with metadata
+CTRPdata = as.data.frame(t(CTRPdata))
+CTRPdata = CTRPdata[order(rownames(CTRPdata)),]
+metadata$ID = rownames(metadata)
+
+CTRPfinal = data.frame(erastin = CTRPdata$erastin, 
+           RSL3 = CTRPdata$`1S,3R-RSL-3`, 
+           CIL56 = CTRPdata$CIL56,
+           ID = rownames(CTRPdata),
+           row.names = rownames(CTRPdata))
+
+CTRPfinal$FerroptosisResistance = rowMeans(cbind(CTRPfinal$RSL3, CTRPfinal$CIL56, CTRPfinal$erastin), na.rm = T)
+
+metadata = merge(metadata, CTRPfinal, by = "ID")
+#Get expressionData in correct format for DESeq
+#colnames(expressionDataSelect) = str_sub((colnames(expressionDataSelect)), -16 , -2)
+#expressionDataSelect = t(as.matrix(expressionDataSelect))
+#class(expressionDataSelect) = "integer"
+metadata$erastin
+cor.test(expressionDataSelect$GATA3[which(!is.na(metadata$erastin))], metadata$erastin[which(!is.na(metadata$erastin))], method = "pearson")
+erastin = cor(expressionDataSelect$GATA3[which(!is.na(metadata$erastin))], metadata$erastin[which(!is.na(metadata$erastin))], method = "spearman")
+RSL3 = cor(expressionDataSelect$GATA3..2625.[which(!is.na(metadata$`1S,3R-RSL-3`))], metadata$`1S,3R-RSL-3`[which(!is.na(metadata$`1S,3R-RSL-3`))], method = "spearman")
+CIL56 = cor(expressionDataSelect$GATA3..2625.[which(!is.na(metadata$CIL56))], metadata$CIL56[which(!is.na(metadata$CIL56))], method = "spearman")
+
+ErastinCorrelation = vector( "numeric" , ncol(expressionDataSelect))
+ErastinCorrelationPvalue = vector( "numeric" , ncol(expressionDataSelect))
+RSL3Correlation = vector( "numeric" , ncol(expressionDataSelect))
+RSL3CorrelationPvalue = vector( "numeric" , ncol(expressionDataSelect))
+CIL56Correlation = vector( "numeric" , ncol(expressionDataSelect))
+CIL56CorrelationPvalue = vector( "numeric" , ncol(expressionDataSelect))
+
+correlation
+correlation$statistic
+correlation$p.value
+correlation = cor.test(expressionDataSelect[,1], metadata$erastin, method = "spearman")
+for( i in 1:ncol(expressionDataSelect)){
+  correlation = cor.test(expressionDataSelect[which(!is.na(metadata$erastin)),i], metadata$erastin[which(!is.na(metadata$erastin))], method = "pearson")
+  ErastinCorrelation[i] = correlation$estimate
+  ErastinCorrelationPvalue[i] = correlation$p.value
+  correlation = cor.test(expressionDataSelect[which(!is.na(metadata$RSL3)),i], metadata$RSL3[which(!is.na(metadata$RSL3))],method = "pearson")
+  RSL3Correlation[i] = correlation$estimate
+  RSL3CorrelationPvalue[i] = correlation$p.value
+  correlation = cor.test(expressionDataSelect[which(!is.na(metadata$CIL56)),i], metadata$CIL56[which(!is.na(metadata$CIL56))],method = "pearson")
+  CIL56Correlation[i] = correlation$estimate
+  CIL56CorrelationPvalue[i] = correlation$p.value
+  print(i)
+}
+
+
+FerroptosisResistanceCor = vector( "numeric" , ncol(expressionDataSelect))
+FerroptosisResistancePearson = vector( "numeric" , ncol(expressionDataSelect))
+FerroptosisResistancePvalue = vector( "numeric" , ncol(expressionDataSelect))
+for( i in 1:ncol(expressionDataSelect)){
+  FerroptosisResistanceCor = cor.test(expressionDataSelect[,i], metadata$FerroptosisResistance, method = "pearson")
+  FerroptosisResistancePearson[i] = FerroptosisResistanceCor$estimate
+  FerroptosisResistancePvalue[i] = FerroptosisResistanceCor$p.value
+}
+
+cor.test(expressionDataSelect[,1], metadata$FerroptosisResistance, method = "pearson")
+
+metadata$FerroptosisResistance
+CorrelationDataframe = data.frame(RSL3 = RSL3Correlation,
+                                  Erastin = ErastinCorrelation,
+                                  CIL56 = CIL56Correlation,
+                                  RSL3Pval = RSL3CorrelationPvalue,
+                                  ErastinPval = ErastinCorrelationPvalue,
+                                  CIL56Pval = CIL56CorrelationPvalue,
+                                  Ferroptosis = FerroptosisResistancePearson,
+                                  FerroptosisPval = FerroptosisResistancePvalue)
+
+#Read in the
+ggplot(CorrelationDataframe, aes(x = RSL3, y = Ferroptosis, color = FerroptosisPval))+
+  geom_point()
+
+rownames(CorrelationDataframe) = make.unique(colnames(expressionDataSelect))
+CorrelationDataframe$Gene = make.unique(colnames(expressionDataSelect))
+
+expressionDataSelect$ID = rownames(expressionDataSelect)
+plotdf = merge(metadata, expressionDataSelect, by = "ID")
+expressionDataSelect$ID = NULL
+
+ggplot(plotdf, aes(x = SLC7A11, y = CIL56, color = lineage_molecular_subtype))+
+  geom_point()
+  
+ggscatter(plotdf, x = "GPX4", y = "erastin",
+          add = "reg.line", conf.int = TRUE, 
+          cor.coef = TRUE, cor.method = "pearson",
+          xlab = "GPX4 Expression", ylab = "erastin AUC")
+
+
+
+CorrelationDataframe$TotalCorrelation = (CorrelationDataframe$RSL3 + CorrelationDataframe$Erastin + CorrelationDataframe$CIL56)/3
+CorrelationDataframe$CEcorrelation = (CorrelationDataframe$Erastin + CorrelationDataframe$CIL56)/2
+
+CorrelationDataframe = CorrelationDataframe[order(CorrelationDataframe$TotalCorrelation),]
+CorrelationDataframe$order = nrow(CorrelationDataframe):1
+
+
+CorrelationDataframe = CorrelationDataframe[order(CorrelationDataframe$CEcorrelation),]
+CorrelationDataframe$orderCE = nrow(CorrelationDataframe):1
+
+CorrelationDataframeSelect = CorrelationDataframe[!is.na(CorrelationDataframe$TotalCorrelation),]
+CorrelationDataframeSelect = CorrelationDataframeSelect[order(CorrelationDataframeSelect$CEcorrelation),]
+CorrelationDataframeSelect$orderCE = nrow(CorrelationDataframeSelect):1
+
+CorrelationDataframeSelect = CorrelationDataframeSelect[order(CorrelationDataframeSelect$Erastin),]
+CorrelationDataframeSelect$orderE = nrow(CorrelationDataframeSelect):1
+
+TranscriptionFactors = read.csv("Gene Sets/TranscriptionFactors.csv")
+TranscriptionFactors = TranscriptionFactors$Gene
+
+CorrelationDataframeTF = CorrelationDataframeSelect[CorrelationDataframeSelect$Gene %in% TranscriptionFactors,]
+TCGAvariable = read.csv("Gene Sets/TCGAvariablefeatures.csv")
+TCGAvariable = TCGAvariable$x
+VariableTFcorrelation = CorrelationDataframeTF[CorrelationDataframeTF$Gene %in% TCGAvariable,]
+
+
+
+### boxplot of lineage molecular subtype on erastin sensitivity
+
+ggplot(plotdf, aes(x=lineage_molecular_subtype, y= Ferroptosis, color=lineage_molecular_subtype)) +
+  geom_boxplot() +
+  geom_jitter(size=2, alpha=1) +
+  theme_classic()+
+  theme(legend.text = element_text(size=12),
+        text = element_text(size=20))+
+  stat_compare_means(method = "t.test")
+
+CorrelationDataframeSelect$Genetype = rep(times = nrow(CorrelationDataframeSelect), "Normal")
+
+for(i in 1:nrow(CorrelationDataframeSelect)){
+  if(CorrelationDataframeSelect$Gene[i] == "GATA3")
+    CorrelationDataframeSelect$Genetype[i] = "GATA3"
+  else if(CorrelationDataframeSelect$Gene[i] %in% TranscriptionFactors){
+    CorrelationDataframeSelect$Genetype[i] = "Transcription Factor"
+  }
+}
+
+
+LuminalBreastGenes = c("GATA3","TRPS1","AR","ESR1","XBP1","PGR","FOXA1","ZNF217","ZNF652","SPDEF","ZNF703")
+ProliferationGenes = c("BIRC5","CCNB1","CDC20","NUF2","CEP55","NDC80","MKI67","PTTG1","RRM2","TYMS","UBE2C")
+
+ProliferationDF = expressionDataSelect[,ProliferationGenes]
+ProliferationDF$ID = rownames(ProliferationDF)
+ProliferationDF = merge(ProliferationDF, CTRPfinal, by = "ID")
+
+ProliferationDF = gather(data = ProliferationDF, key = "Gene",value = "Expression","BIRC5","CCNB1", "CDC20",
+                        "NUF2", "CEP55", "NDC80", "MKI67", "PTTG1", "RRM2", "TYMS", "UBE2C")
+
+ggscatter(plotdf, x = "Expression", y = "erastin", fill = "Gene",
+          add = "reg.line", conf.int = TRUE, 
+          cor.coef = TRUE, cor.method = "pearson",
+          xlab = "CCLE Expression", ylab = "erastin AUC")
+
+
+
+ggplot(CorrelationDataframeSelect[CorrelationDataframeSelect$order < (nrow(CorrelationDataframeSelect)*0.2) | CorrelationDataframeSelect$order > (nrow(CorrelationDataframeSelect)*0.8),],
+       aes(x = TotalCorrelation, color = Genetype, fill = Genetype)) + 
+  geom_dotplot(binwidth = 0.01, alpha = 0.3 ,dotsize = 1) +
+  scale_y_continuous(name = "", breaks = NULL)+
+  theme_classic()+
+  xlab("Average Pearson Correlation With Resistance to Ferroptosis Inducers")
+
+
+VariableTFcorrelationGRAPH = VariableTFcorrelation[VariableTFcorrelation$TotalCorrelation>0,]
+VariableTFcorrelationGRAPH = VariableTFcorrelationGRAPH[order(VariableTFcorrelationGRAPH$TotalCorrelation, decreasing = T),]
+VariableTFcorrelationGRAPH$LuminalRelated = VariableTFcorrelationGRAPH$Gene %in% LuminalBreastGenes
+
+ProliferationCorrelationDF = CorrelationDataframe[CorrelationDataframe$Gene %in% ProliferationGenes,]
+
+ProliferationCorrelationDF$CIL56
+
+ggplot(VariableTFcorrelationGRAPH, aes(reorder(Gene, CIL56), CIL56, fill = CIL56Pval)) +
+  geom_col() +
+  coord_flip() +
+  theme_classic()+
+  labs(x="Proliferation genes in Breast Cancer", y=" Pearson Correlation With Average CIL56 Resistance",
+       title="Correlation with CIL56 Resistance")
+
+write.csv(CorrelationDataframe, "CTRPCorrelationsBreast.csv")
+TCGAvariation = read.csv("Gene Sets/TCGAlog2variation.csv")
+
+TCGAvariation = TCGAvariation[TCGAvariation$gene %in% CorrelationDataframe$Gene,]
+TCGAvariation$Gene = TCGAvariation$gene
+
+CorrelationDataframe = CorrelationDataframe[CorrelationDataframe$Gene %in% TCGAvariation$Gene,]
+mergeDF = merge(TCGAvariation, CorrelationDataframe, by = "Gene")
+
+ggplot(mergeDF, aes(x = Variation, y = Ferroptosis))+
+  geom_point()
+
+sum(is.na(mergeDF$Ferroptosis))
+
+as.integer(nrow(mergeDF)*0.01)
+SelectmergeDF = mergeDF[mergeDF$order.x <180,]
+SelectmergeDF = SelectmergeDF[order(SelectmergeDF$TotalCorrelation, decreasing = T),]
+SelectmergeDF$LuminalRelated = SelectmergeDF$Gene %in% LuminalBreastGenes
+SelectmergeDF = SelectmergeDF[SelectmergeDF$Gene %in% TranscriptionFactors,]
+
+ggplot(SelectmergeDF, aes(reorder(Gene, Erastin), Erastin, fill = LuminalRelated)) +
+  geom_col() +
+  coord_flip() +
+  theme_classic()+
+  labs(x="Heterogenous TFs in Breast Cancer", y="Pearson Correlation With Erastin Resistance",
+       title="TF Expression Correlation with Erastin Resistance")
+
+QuiescenceGenes = read.csv("Gene Sets/GRAHAM_NORMAL_QUIESCENT_VS_NORMAL_DIVIDING_UP.v2023.2.Hs.csv")
+QuiescenceGenes = QuiescenceGenes$GRAHAM_NORMAL_QUIESCENT_VS_NORMAL_DIVIDING_UP
+QuiescenceGenes = QuiescenceGenes[which(QuiescenceGenes %in% colnames(expressionDataSelect))]
+CorrelationQuiescence = CorrelationDataframe[CorrelationDataframe$Gene %in% QuiescenceGenes,]
+QuiescenceDF = expressionDataSelect[,QuiescenceGenes]
+QuiescenceDF$ID = rownames(QuiescenceDF)
+QuiescenceDF = merge(QuiescenceDF, CTRPfinal, by = "ID")
+QuiescenceDF = gather(data = QuiescenceDF, key = "Gene",value = "Expression", "ALDH1A1" ,"ALOX5"   ,"AREG"    ,"CCL19"   ,"CREM"    ,"CRHBP"   ,"CXCL1"  
+,"CXCL10"  ,"CXCL11"  ,"CXCL13"  ,"CXCL2"   ,"CXCL3"   ,"CXCL6"   ,"CYTIP"  
+,"DDX17"   ,"DST"     ,"EBI3"    ,"EMP1"    ,"EVI2A"   ,"FNBP1"   ,"FTH1"   
+,"FXR1"    ,"GBP2"    ,"GLIPR1"  ,"GUCY1A1" ,"H2AC18"  ,"H2AC6"   ,"H2BC21" 
+,"HLX"     ,"IL18R1"  ,"IL1B"    ,"INHBA"   ,"KYNU"    ,"MAFF"    ,"MLLT3"  
+,"MPZL2"   ,"NFAT5"   ,"NIBAN1"  ,"NR4A2"   ,"NRIP1"   ,"OPTN"    ,"PCDH9"  
+,"PMCH"    ,"PPFIBP1" ,"PTGS2"   ,"PTPRC"   ,"RBPMS"   ,"SOD2"    ,"SPTBN1" 
+,"STAT4"   ,"SVIL"    ,"TCF7L2"  ,"TFPI"    ,"TGFB1I1" ,"TM4SF1"  ,"TNFSF10"
+,"TNFSF4"  ,"TPBG"    ,"TSPAN31" ,"VNN1")
+
+ggplot(ProliferationDF, aes(Expression, erastin, color = Gene)) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method='lm', se = F, alpha = 0.1, fullrange = T, aes(fill = Gene)) +
+  ggpubr::theme_pubr() +
+  labs(x = "Gene Expression",
+       y= "RSL3 AUC")
+
+ProliferationDF$
+ggplot(ProliferationCorrelationDF, aes(reorder(Gene, RSL3), RSL3, fill = RSL3Pval)) +
+  geom_col() +
+  coord_flip() +
+  theme_classic()+
+  labs(x="Proliferation genes in Breast Cancer", y=" Pearson Correlation With Average RSL3 Resistance",
+       title="Correlation with RSL3 Resistance")
+
+
+View(expressionDataSelect[c("MCF7","T47D","MDAMB231","BT549","HS578T"),,drop = F])
+publicationDF = expressionDataSelect[c("MCF7","T47D","MDAMB231","BT549","HS578T"),,drop = F]
+
+publicationMeta = metadata[match(c("MCF7","T47D","MDAMB231","BT549","HS578T"), metadata$stripped_cell_line_name),,drop = F]
+rownames(publicationMeta) = publicationMeta$stripped_cell_line_name
+
+publicationDF = cbind(publicationDF,publicationMeta)
+colnames(publicationDF) = make.unique(colnames(publicationDF))
+rownames(publicationDF) = publicationDF$stripped_cell_line_name
+publicationDF$stripped_cell_line_name
+publicationMeta$stripped_cell_line_name
+publicationDF$stripped_cell_line_name = factor(publicationDF$stripped_cell_line_name, levels = order)
+
+
+order <- c("MDAMB231", "BT549", "HS578T", "MCF7", "T47D")
+
+ggplot(publicationDF, aes(x = stripped_cell_line_name, y = ACSL4, fill = lineage_molecular_subtype))+
+  geom_col()+
+  theme_classic()+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.title.x = element_blank())+
+  labs(y = "ACSL4 Expression")
+
+
+publicationDF$lineage_molecular_subtype
