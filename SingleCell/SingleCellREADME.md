@@ -14,7 +14,7 @@ This directory has a total of 4 different scripts which serve the following func
 This code can be used to make the following graphs from "GATA3 Promotes Ferroptosis Resistance by Repressing Integrin β1 Signaling"
 * Figure 1B:
 
-![image alt](https://github.com/emmetk1/PNAScode/blob/master/SingleCell/Plots/Figure1B.pdf)
+<img src="https://github.com/emmetk1/PNAScode/blob/master/SingleCell/Plots/Figure1B.pdf" alt="isolated" width="200"/>
 
 * Figure 1C:
 
